@@ -11,7 +11,7 @@ $quote = YPTWalletNano::getQuote(intval($_GET['id'] ?? 0), User::getId());
 if (empty($quote)) {
     forbiddenPage(__('Checkout not found'));
 }
-$minutes = YPTWalletNano::settings()['minutes'];
+$minutes = intval(round((YPTWalletNano::shownUntil($quote) - $quote['created']) / 60));
 $_page = new Page([__('Nano payment')]);
 $_page->setExtraStyles(['plugin/YPTWallet/plugins/YPTWalletStripe/checkout.css']);
 $_page->setExtraScripts(['view/js/jquery.qrcode.min.js']);
@@ -56,17 +56,17 @@ $_page->setExtraScripts(['view/js/jquery.qrcode.min.js']);
                     <p class="text-muted small"><?php echo __('The exact amount identifies your payment. A different amount cannot be matched automatically.'); ?></p>
                 </div>
             </div>
-            <a class="btn btn-primary hidden" id="nanoCheckoutDone" href="<?php echo $global['webSiteRootURL']; ?>plugin/YPTWallet/view/addFunds.php?status=success"><?php echo __('Continue'); ?></a>
+            <a class="btn btn-primary hidden" id="nanoCheckoutDone" href="<?php echo $global['webSiteRootURL']; ?>plugin/YPTWallet/view/addFunds.php"><?php echo __('Continue'); ?></a>
         </div>
     </div>
 </div>
 <script>
 $(function () {
     var texts = <?php echo json_encode([
-        'waiting' => __('Waiting for your payment. This page updates by itself when it arrives, usually within seconds.'),
-        'expired' => sprintf(__('This quote was shown for %d minutes. A payment of exactly this amount is still credited if you already sent it; otherwise start a new top-up for a fresh rate.'), $minutes),
+        'waiting' => sprintf(__('Waiting for your payment. Send it within %d minutes of starting this top-up. This page updates by itself when it arrives, usually within seconds.'), $minutes),
+        'expired' => sprintf(__('This quote expired after %d minutes. If you already sent exactly this amount, it will still be credited. Do not send it now: start a new top-up for a fresh rate.'), $minutes),
         'paid' => __('Payment received. Your wallet has been credited.'),
-        'canceled' => __('This quote is closed. Start a new top-up.'),
+        'canceled' => __('This quote is closed. If you sent this amount after the quote expired, please contact the site administrator. Otherwise start a new top-up.'),
     ]); ?>;
     var id = <?php echo intval($quote['id']); ?>;
     var token = <?php echo json_encode(getToken()); ?>;
@@ -76,10 +76,14 @@ $(function () {
         var box = $('#nanoCheckoutStatus');
         box.text(texts[status] || texts.waiting);
         box.toggleClass('alert-success', status === 'paid').toggleClass('alert-warning', status === 'expired' || status === 'canceled').toggleClass('alert-info', status === 'waiting');
+        // Payment details are shown only while the quote can still be paid.
+        $('#nanoCheckoutPay').toggleClass('hidden', status !== 'waiting');
         if (status === 'paid' || status === 'canceled') {
             done = true;
-            $('#nanoCheckoutPay').addClass('hidden');
-            $('#nanoCheckoutDone').removeClass('hidden');
+            // Only a credited top-up reports success on the wallet page.
+            var link = $('#nanoCheckoutDone');
+            link.attr('href', link.attr('href').split('?')[0] + '?status=' + (status === 'paid' ? 'success' : 'cancel'));
+            link.removeClass('hidden');
         }
     }
     function check() {
@@ -103,7 +107,7 @@ $(function () {
         var value = $($(this).data('nano-copy')).val();
         if (value) { copyToClipboard(value, evt.pageY); }
     });
-    render(<?php echo json_encode($quote['status'] === 'success' ? 'paid' : ($quote['status'] === 'canceled' ? 'canceled' : 'waiting')); ?>);
+    render(<?php echo json_encode($quote['status'] === 'success' ? 'paid' : ($quote['status'] === 'canceled' ? 'canceled' : (time() > YPTWalletNano::shownUntil($quote) ? 'expired' : 'waiting'))); ?>);
     check();
 });
 </script>
